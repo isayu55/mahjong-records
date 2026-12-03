@@ -620,7 +620,14 @@
                 <option value="S8">🟢 S8 (今シーズン - 2026年)</option>
                 <option value="ALL">🔥 全シーズン累積</option>
             </select>
-            <div class="chart-container"><canvas id="ruikei-chart"></canvas></div>
+            <div id="sanma-chart-wrapper">
+                <div class="chart-title" style="color: #27ae60; margin-top: 15px;">🀄 三麻 ポイント推移</div>
+                <div class="chart-container"><canvas id="ruikei-sanma-chart"></canvas></div>
+            </div>
+            <div id="yonma-chart-wrapper" style="display: none;">
+                <div class="chart-title" style="color: #8e44ad; margin-top: 20px;">🀄 四麻 ポイント推移</div>
+                <div class="chart-container"><canvas id="ruikei-yonma-chart"></canvas></div>
+            </div>
             <h3 style="margin-top: 20px;">📊 成績表</h3>
             <div id="ruikei-area" style="margin-bottom: 40px;"></div>
 
@@ -781,15 +788,15 @@
         let detectedSeasonRanges = {};
         let activeSeasonName = "S8";
         let activeMultiSeasonName = "S5-S8";
-        let ruikeiChart = null;
+        let ruikeiSanmaChart = null;
+        let ruikeiYonmaChart = null;
         let hanchanChart = null;
         let rankChart = null;
         let radarChartObj = null;
 
         let currentDailyData = [];
         let currentDailyIndex = 0;
-        let analysisDateSet = new Set();
-        let ruikeiDateSet = new Set();
+        let dailyRecordsCache = {};
 
         function normalizeDateKey(raw, fallbackYear) {
             let s = String(raw || "").trim().split('T')[0].replace(/\//g, '-');
@@ -805,20 +812,20 @@
             return "";
         }
 
-        function mergeAndRenderDailyDates() {
-            let merged = new Set([...analysisDateSet, ...ruikeiDateSet]);
-            let sortedDates = Array.from(merged).filter(d => d !== "").sort();
-            currentDailyData = sortedDates.map(d => ({ date: d }));
+        // function mergeAndRenderDailyDates() {
+        //     let merged = new Set([...analysisDateSet, ...ruikeiDateSet]);
+        //     let sortedDates = Array.from(merged).filter(d => d !== "").sort();
+        //     currentDailyData = sortedDates.map(d => ({ date: d }));
 
-            if (currentDailyData.length > 0) {
-                currentDailyIndex = currentDailyData.length - 1;
-                renderDailyView();
-            } else {
-                document.getElementById('daily-date-display').innerText = "データなし";
-                document.getElementById('daily-summary-area').innerHTML = "";
-                document.getElementById('daily-games-area').innerHTML = "";
-            }
-        }
+        //     if (currentDailyData.length > 0) {
+        //         currentDailyIndex = currentDailyData.length - 1;
+        //         renderDailyView();
+        //     } else {
+        //         document.getElementById('daily-date-display').innerText = "データなし";
+        //         document.getElementById('daily-summary-area').innerHTML = "";
+        //         document.getElementById('daily-games-area').innerHTML = "";
+        //     }
+        // }
 
         function updateSeasonLabels(sName, multiName) {
             if (sName) {
@@ -1079,44 +1086,48 @@
         // ==========================================
         // ▼ 日別成績（今シーズン分析シート自動取得） ▼
         // ==========================================
+        // ==========================================
+        // ▼ 日別成績（今シーズン全日程を一括取得＆キャッシュ） ▼
+        // ==========================================
         function loadCurrentDailyData() {
+            dailyRecordsCache = {};
             document.getElementById('daily-date-display').innerText = "☁️ 読込中...";
-            fetch(GAS_URL + "?action=getCurrentAnalysis&t=" + new Date().getTime())
+            document.getElementById('daily-summary-area').innerHTML = "<p style='text-align:center; font-weight:bold; color:#2980b9;'>☁️ 日別詳細データを一括取得中...</p>";
+            document.getElementById('daily-games-area').innerHTML = "";
+
+            fetch(GAS_URL + "?action=getSeasonDailyDetails&t=" + new Date().getTime())
                 .then(res => res.json())
                 .then(resObj => {
-                    let rows = Array.isArray(resObj) ? resObj : (resObj.rows || []);
+                    if (resObj.error) {
+                        document.getElementById('daily-date-display').innerText = "エラー";
+                        document.getElementById('daily-summary-area').innerHTML = `<p style='text-align:center; color:#e74c3c;'>${resObj.error}</p>`;
+                        return;
+                    }
                     if (resObj.seasonName) updateSeasonLabels(resObj.seasonName, resObj.multiSeasonName);
 
-                    parseDailyData(rows);
-                    mergeAndRenderDailyDates();
+                    const dates = resObj.dates || [];
+                    dailyRecordsCache = resObj.recordsByDate || {};
+                    currentDailyData = dates.map(d => ({ date: d }));
+
+                    if (currentDailyData.length > 0) {
+                        currentDailyIndex = currentDailyData.length - 1;
+                        renderDailyView();
+                    } else {
+                        document.getElementById('daily-date-display').innerText = "データなし";
+                        document.getElementById('daily-summary-area').innerHTML = "";
+                        document.getElementById('daily-games-area').innerHTML = "";
+                    }
                 })
                 .catch(err => {
                     document.getElementById('daily-date-display').innerText = "エラー";
+                    document.getElementById('daily-summary-area').innerHTML = "<p style='text-align:center; color:#e74c3c;'>通信エラーが発生しました</p>";
                     console.error(err);
                 });
-        }
-
-        function parseDailyData(data) {
-            analysisDateSet.clear();
-            for (let i = 1; i < data.length; i++) {
-                let row = data[i];
-                let dateVal = row[0];
-                let matchNum = row[1];
-                if (!dateVal || dateVal === "" || isNaN(matchNum) || matchNum === "") continue;
-
-                let key = normalizeDateKey(dateVal);
-                if (key) analysisDateSet.add(key);
-            }
         }
 
         function renderDailyView() {
             if (currentDailyData.length === 0) return;
             let dayData = currentDailyData[currentDailyIndex];
-            document.getElementById('daily-date-display').innerText = dayData.date;
-
-            document.getElementById('daily-summary-area').innerHTML = "<p style='text-align:center; font-weight:bold; color:#2980b9;'>☁️ 日別詳細データを取得中...</p>";
-            document.getElementById('daily-games-area').innerHTML = "";
-
             let fetchDate = dayData.date;
             if (fetchDate.includes('/')) {
                 let parts = fetchDate.split('/');
@@ -1124,124 +1135,141 @@
                     fetchDate = parts[0] + '-' + parts[1].padStart(2, '0') + '-' + parts[2].padStart(2, '0');
                 }
             }
+            document.getElementById('daily-date-display').innerText = fetchDate;
+
+            // キャッシュがあれば通信なしで即描画
+            if (dailyRecordsCache[fetchDate] !== undefined) {
+                renderDailyRecordsContent(fetchDate, dailyRecordsCache[fetchDate]);
+                return;
+            }
+
+            // 万が一キャッシュにない場合のみ個別取得
+            document.getElementById('daily-summary-area').innerHTML = "<p style='text-align:center; font-weight:bold; color:#2980b9;'>☁️ 日別詳細データを取得中...</p>";
+            document.getElementById('daily-games-area').innerHTML = "";
 
             fetch(GAS_URL + "?date=" + fetchDate + "&t=" + new Date().getTime())
                 .then(res => res.json())
                 .then(records => {
-                    if (records.length === 0 || records.error) {
-                        document.getElementById('daily-summary-area').innerHTML = `<p style='text-align:center; color:#e74c3c;'>「${fetchDate}」の詳細データが見つかりません。<br>シート名が完全に一致しているか確認してください。</p>`;
-                        return;
-                    }
-
-                    let totals = {};
-                    players.forEach(p => totals[p.id] = { sanmaPt: 0, yonmaPt: 0, chipRaw: 0, top: 0, last: 0 });
-
-                    let gamesHtml = "";
-                    let hanchanCount = 1;
-
-                    records.forEach(rec => {
-                        let title = ""; let details = ""; let hasS = Object.keys(rec.points).length > 0; let hasC = Object.keys(rec.chips).length > 0;
-
-                        let ptsSum = 0;
-                        players.forEach(p => { if (rec.points[p.id] !== undefined) ptsSum += rec.points[p.id]; });
-                        let isYonma = (rec.mode === "4" || (!rec.mode && hasS && Math.abs(ptsSum) < 0.1));
-
-                        if (hasS) {
-                            let modeBadge = isYonma
-                                ? '<span style="background:#8e44ad; color:#fff; padding:2px 6px; border-radius:3px; font-size:11px; margin-right:5px; font-weight:bold;">四麻</span>'
-                                : '<span style="background:#27ae60; color:#fff; padding:2px 6px; border-radius:3px; font-size:11px; margin-right:5px; font-weight:bold;">三麻</span>';
-                            title += `${modeBadge}第${hanchanCount}半荘 `;
-                            hanchanCount++;
-
-                            let gameScores = [];
-                            players.forEach(p => { if (rec.points[p.id] !== undefined) gameScores.push({ id: p.id, score: rec.points[p.id] }); });
-                            if (gameScores.length > 0) {
-                                gameScores.sort((a, b) => b.score - a.score);
-                                totals[gameScores[0].id].top++;
-                                totals[gameScores[gameScores.length - 1].id].last++;
-                            }
-                        }
-                        if (hasC && !hasS) { title = "チップのみ"; }
-
-                        let sortedPlayers = players.filter(p => rec.points[p.id] !== undefined || (rec.chips[p.id] !== undefined && rec.chips[p.id] !== 0));
-                        sortedPlayers.sort((a, b) => {
-                            if (hasS) {
-                                return (rec.points[b.id] !== undefined ? rec.points[b.id] : -99999) - (rec.points[a.id] !== undefined ? rec.points[a.id] : -99999);
-                            } else {
-                                return (rec.chips[b.id] !== undefined ? rec.chips[b.id] : -99999) - (rec.chips[a.id] !== undefined ? rec.chips[a.id] : -99999);
-                            }
-                        });
-
-                        sortedPlayers.forEach(p => {
-                            let text = [];
-                            let gameRawPt = rec.points[p.id];
-                            let gameChipRaw = rec.chips[p.id] || 0;
-
-                            if (gameRawPt !== undefined) {
-                                if (isYonma) totals[p.id].yonmaPt += gameRawPt;
-                                else totals[p.id].sanmaPt += gameRawPt;
-                                text.push(`<span class="${gameRawPt > 0 ? 'plus' : (gameRawPt < 0 ? 'minus' : '')}">得点${gameRawPt > 0 ? '+' : ''}${gameRawPt.toFixed(1)}</span>`);
-                            }
-                            if (gameChipRaw !== 0) {
-                                totals[p.id].chipRaw += gameChipRaw;
-                                let gameChipPt = gameChipRaw * 2;
-                                text.push(`<span class="${gameChipPt > 0 ? 'plus' : (gameChipPt < 0 ? 'minus' : '')}">チップ${gameChipPt > 0 ? '+' : ''}${gameChipPt.toFixed(1)}</span>`);
-                            }
-                            if (text.length > 0) details += `<div>${p.name}: ${text.join(" / ")}</div>`;
-                        });
-                        gamesHtml += `<div class="history-card"><div class="history-header"><span style="display:flex; align-items:center;">${title} <span style="font-size:10px; color:#999; margin-left:5px;">(${rec.timestamp})</span></span><div>${String(rec.id).startsWith('cloud_') ? '<span style="color:#27ae60;">☁️ 同期済</span>' : '<span style="color:#e74c3c;">⏳ 送信中...</span>'}<button id="delete-btn-${rec.id}" onclick="deleteRecord('${rec.timestamp}', '${rec.id}')" style="margin-left:10px; padding:3px 8px; font-size:12px; background:#e74c3c; color:#fff; border:none; border-radius:3px; cursor:pointer;">🗑️ 削除</button></div></div>${details}</div>`;
-                    });
-
-                    let summaryData = [];
-                    players.forEach(p => {
-                        let sanma = totals[p.id].sanmaPt;
-                        let yonma = totals[p.id].yonmaPt;
-                        let chipPt = totals[p.id].chipRaw * 2;
-                        let finalPt = sanma + yonma + chipPt;
-
-                        if (sanma !== 0 || yonma !== 0 || totals[p.id].chipRaw !== 0) {
-                            summaryData.push({
-                                name: p.name,
-                                sanma: sanma,
-                                yonma: yonma,
-                                chipPt: chipPt,
-                                finalPt: finalPt,
-                                top: totals[p.id].top,
-                                last: totals[p.id].last
-                            });
-                        }
-                    });
-
-                    summaryData.sort((a, b) => b.finalPt - a.finalPt);
-
-                    let summaryHtml = '<div class="table-responsive"><table class="result-table"><tr><th>名前</th><th>三麻得点</th><th>四麻得点</th><th>チップ計</th><th>トップ/ラス</th><th>最終P</th></tr>';
-
-                    summaryData.forEach(d => {
-                        let sCol = d.sanma > 0 ? 'plus' : (d.sanma < 0 ? 'minus' : '');
-                        let yCol = d.yonma > 0 ? 'plus' : (d.yonma < 0 ? 'minus' : '');
-                        let cCol = d.chipPt > 0 ? 'plus' : (d.chipPt < 0 ? 'minus' : '');
-                        let fCol = d.finalPt > 0 ? 'plus' : (d.finalPt < 0 ? 'minus' : '');
-
-                        let sStr = d.sanma > 0 ? '+' + d.sanma.toFixed(1) : d.sanma.toFixed(1);
-                        let yStr = d.yonma > 0 ? '+' + d.yonma.toFixed(1) : d.yonma.toFixed(1);
-
-                        summaryHtml += `<tr>
-                            <td style="font-weight:bold;">${d.name}</td>
-                            <td class="${sCol}">${sStr}</td>
-                            <td class="${yCol}">${yStr}</td>
-                            <td class="${cCol}">${d.chipPt > 0 ? '+' : ''}${d.chipPt.toFixed(1)}</td>
-                            <td style="font-size:12px; color:#555; white-space:nowrap;">${d.top}回 / ${d.last}回</td>
-                            <td class="${fCol}" style="font-size:18px; font-weight:bold;">${d.finalPt > 0 ? '+' : ''}${d.finalPt.toFixed(1)}</td>
-                        </tr>`;
-                    });
-                    summaryHtml += '</table></div>';
-
-                    document.getElementById('daily-summary-area').innerHTML = summaryHtml;
-                    document.getElementById('daily-games-area').innerHTML = gamesHtml;
+                    if (!records.error) dailyRecordsCache[fetchDate] = records;
+                    renderDailyRecordsContent(fetchDate, records);
                 })
                 .catch(err => {
                     document.getElementById('daily-summary-area').innerHTML = "<p style='text-align:center; color:#e74c3c;'>通信エラーが発生しました</p>";
                 });
+        }
+
+        function renderDailyRecordsContent(fetchDate, records) {
+            if (!records || records.length === 0 || records.error) {
+                document.getElementById('daily-summary-area').innerHTML = `<p style='text-align:center; color:#e74c3c;'>「${fetchDate}」の詳細データが見つかりません。<br>シート名が完全に一致しているか確認してください。</p>`;
+                document.getElementById('daily-games-area').innerHTML = "";
+                return;
+            }
+
+            let totals = {};
+            players.forEach(p => totals[p.id] = { sanmaPt: 0, yonmaPt: 0, chipRaw: 0, top: 0, last: 0 });
+
+            let gamesHtml = "";
+            let hanchanCount = 1;
+
+            records.forEach(rec => {
+                let title = ""; let details = ""; let hasS = Object.keys(rec.points).length > 0; let hasC = Object.keys(rec.chips).length > 0;
+
+                let ptsSum = 0;
+                players.forEach(p => { if (rec.points[p.id] !== undefined) ptsSum += rec.points[p.id]; });
+                let isYonma = (rec.mode === "4" || (!rec.mode && hasS && Math.abs(ptsSum) < 0.1));
+
+                if (hasS) {
+                    let modeBadge = isYonma
+                        ? '<span style="background:#8e44ad; color:#fff; padding:2px 6px; border-radius:3px; font-size:11px; margin-right:5px; font-weight:bold;">四麻</span>'
+                        : '<span style="background:#27ae60; color:#fff; padding:2px 6px; border-radius:3px; font-size:11px; margin-right:5px; font-weight:bold;">三麻</span>';
+                    title += `${modeBadge}第${hanchanCount}半荘 `;
+                    hanchanCount++;
+
+                    let gameScores = [];
+                    players.forEach(p => { if (rec.points[p.id] !== undefined) gameScores.push({ id: p.id, score: rec.points[p.id] }); });
+                    if (gameScores.length > 0) {
+                        gameScores.sort((a, b) => b.score - a.score);
+                        totals[gameScores[0].id].top++;
+                        totals[gameScores[gameScores.length - 1].id].last++;
+                    }
+                }
+                if (hasC && !hasS) { title = "チップのみ"; }
+
+                let sortedPlayers = players.filter(p => rec.points[p.id] !== undefined || (rec.chips[p.id] !== undefined && rec.chips[p.id] !== 0));
+                sortedPlayers.sort((a, b) => {
+                    if (hasS) {
+                        return (rec.points[b.id] !== undefined ? rec.points[b.id] : -99999) - (rec.points[a.id] !== undefined ? rec.points[a.id] : -99999);
+                    } else {
+                        return (rec.chips[b.id] !== undefined ? rec.chips[b.id] : -99999) - (rec.chips[a.id] !== undefined ? rec.chips[a.id] : -99999);
+                    }
+                });
+
+                sortedPlayers.forEach(p => {
+                    let text = [];
+                    let gameRawPt = rec.points[p.id];
+                    let gameChipRaw = rec.chips[p.id] || 0;
+
+                    if (gameRawPt !== undefined) {
+                        if (isYonma) totals[p.id].yonmaPt += gameRawPt;
+                        else totals[p.id].sanmaPt += gameRawPt;
+                        text.push(`<span class="${gameRawPt > 0 ? 'plus' : (gameRawPt < 0 ? 'minus' : '')}">得点${gameRawPt > 0 ? '+' : ''}${gameRawPt.toFixed(1)}</span>`);
+                    }
+                    if (gameChipRaw !== 0) {
+                        totals[p.id].chipRaw += gameChipRaw;
+                        let gameChipPt = gameChipRaw * 2;
+                        text.push(`<span class="${gameChipPt > 0 ? 'plus' : (gameChipPt < 0 ? 'minus' : '')}">チップ${gameChipPt > 0 ? '+' : ''}${gameChipPt.toFixed(1)}</span>`);
+                    }
+                    if (text.length > 0) details += `<div>${p.name}: ${text.join(" / ")}</div>`;
+                });
+                gamesHtml += `<div class="history-card"><div class="history-header"><span style="display:flex; align-items:center;">${title} <span style="font-size:10px; color:#999; margin-left:5px;">(${rec.timestamp})</span></span><div>${String(rec.id).startsWith('cloud_') ? '<span style="color:#27ae60;">☁️ 同期済</span>' : '<span style="color:#e74c3c;">⏳ 送信中...</span>'}<button id="delete-btn-${rec.id}" onclick="deleteRecord('${rec.timestamp}', '${rec.id}')" style="margin-left:10px; padding:3px 8px; font-size:12px; background:#e74c3c; color:#fff; border:none; border-radius:3px; cursor:pointer;">🗑️ 削除</button></div></div>${details}</div>`;
+            });
+
+            let summaryData = [];
+            players.forEach(p => {
+                let sanma = totals[p.id].sanmaPt;
+                let yonma = totals[p.id].yonmaPt;
+                let chipPt = totals[p.id].chipRaw * 2;
+                let finalPt = sanma + yonma + chipPt;
+
+                if (sanma !== 0 || yonma !== 0 || totals[p.id].chipRaw !== 0) {
+                    summaryData.push({
+                        name: p.name,
+                        sanma: sanma,
+                        yonma: yonma,
+                        chipPt: chipPt,
+                        finalPt: finalPt,
+                        top: totals[p.id].top,
+                        last: totals[p.id].last
+                    });
+                }
+            });
+
+            summaryData.sort((a, b) => b.finalPt - a.finalPt);
+
+            let summaryHtml = '<div class="table-responsive"><table class="result-table"><tr><th>名前</th><th>三麻得点</th><th>四麻得点</th><th>チップ計</th><th>トップ/ラス</th><th>最終P</th></tr>';
+
+            summaryData.forEach(d => {
+                let sCol = d.sanma > 0 ? 'plus' : (d.sanma < 0 ? 'minus' : '');
+                let yCol = d.yonma > 0 ? 'plus' : (d.yonma < 0 ? 'minus' : '');
+                let cCol = d.chipPt > 0 ? 'plus' : (d.chipPt < 0 ? 'minus' : '');
+                let fCol = d.finalPt > 0 ? 'plus' : (d.finalPt < 0 ? 'minus' : '');
+
+                let sStr = d.sanma > 0 ? '+' + d.sanma.toFixed(1) : d.sanma.toFixed(1);
+                let yStr = d.yonma > 0 ? '+' + d.yonma.toFixed(1) : d.yonma.toFixed(1);
+
+                summaryHtml += `<tr>
+                    <td style="font-weight:bold;">${d.name}</td>
+                    <td class="${sCol}">${sStr}</td>
+                    <td class="${yCol}">${yStr}</td>
+                    <td class="${cCol}">${d.chipPt > 0 ? '+' : ''}${d.chipPt.toFixed(1)}</td>
+                    <td style="font-size:12px; color:#555; white-space:nowrap;">${d.top}回 / ${d.last}回</td>
+                    <td class="${fCol}" style="font-size:18px; font-weight:bold;">${d.finalPt > 0 ? '+' : ''}${d.finalPt.toFixed(1)}</td>
+                </tr>`;
+            });
+            summaryHtml += '</table></div>';
+
+            document.getElementById('daily-summary-area').innerHTML = summaryHtml;
+            document.getElementById('daily-games-area').innerHTML = gamesHtml;
         }
 
         function changeDailyDate(dir) {
@@ -1923,19 +1951,16 @@
                 cachedRuikeiData = rows;
                 buildSeasonSelectorFromRuikei(rows, resObj.seasonName, resObj.multiSeasonName);
                 renderRuikeiTableAndChart();
-
-                if (currentDailyData.length > 0) renderDailyView();
             });
         }
 
-        // 💡 累計シート（B列〜AA列）から全シーズンブロック（S1〜最新）を自動検出してプルダウンを構築
         function buildSeasonSelectorFromRuikei(rows, serverSeasonName, serverMultiName) {
             let blocks = [];
             let currentBlock = null;
 
             for (let r = 0; r < rows.length; r++) {
-                let colB = String(rows[r][0] || "").trim(); // B列
-                let colC = String(rows[r][1] || "").trim(); // C列
+                let colB = String(rows[r][0] || "").trim();
+                let colC = String(rows[r][1] || "").trim();
 
                 let m = colB.match(/^S(\d+)$/);
                 if (m) {
@@ -1970,23 +1995,10 @@
                 let latest = blocks[blocks.length - 1];
                 updateSeasonLabels(serverSeasonName || latest.name, serverMultiName);
 
-                ruikeiDateSet.clear();
-                let yearMatch = latest.period.match(/^(\d{4})/);
-                let fallbackYear = yearMatch ? yearMatch[1] : new Date().getFullYear();
-                for (let r = latest.start; r <= latest.end; r++) {
-                    if (!rows[r]) continue;
-                    let d3 = normalizeDateKey(rows[r][1], fallbackYear);
-                    let d4 = normalizeDateKey(rows[r][19], fallbackYear);
-                    if (d3) ruikeiDateSet.add(d3);
-                    if (d4) ruikeiDateSet.add(d4);
-                }
-                mergeAndRenderDailyDates();
-
                 let sel = document.getElementById('season-selector');
                 let prevVal = sel.value;
                 let optsHtml = "";
 
-                // 最新シーズンから降順に追加
                 for (let i = blocks.length - 1; i >= 0; i--) {
                     let b = blocks[i];
                     let isLatest = (i === blocks.length - 1);
@@ -2024,6 +2036,196 @@
                     }
                 }
             }
+
+            let sanmaHtml = '<h3 style="margin-top:10px; color:#27ae60;">🀄 三麻 成績表</h3><div class="table-responsive"><table class="ruikei-table"><tr><th>日付</th><th>高井</th><th>山口</th><th>山下</th><th>ダイナ</th><th>徳田</th><th>たすく</th></tr>';
+            let yonmaHtml = '<h3 style="margin-top:40px; color:#8e44ad;">🀄 四麻 成績表</h3><div class="table-responsive"><table class="ruikei-table"><tr><th>日付</th><th>高井</th><th>山口</th><th>山下</th><th>ダイナ</th><th>徳田</th><th>たすく</th></tr>';
+            let sosieHtml = '<h3 style="margin-top:40px; color:#2c3e50;">🏆 総合（ソシー）</h3><div class="table-responsive"><table class="ruikei-table"><tr><th>項目</th><th>高井</th><th>山口</th><th>山下</th><th>ダイナ</th><th>徳田</th><th>たすく</th></tr>';
+
+            let sanmaChartDateMap = {};
+            let yonmaChartDateMap = {};
+
+            let hasAnyYonma = false;
+            let hasAnySosie = false;
+
+            const formatSheetDate = (rawStr, rowIdx) => {
+                let s = String(rawStr || "").trim();
+                if (!s) return "";
+                let isDate = /^(?:20\d{2}[-\/])?\d{1,2}[-\/]\d{1,2}$/.test(s) || /^\d{1,2}月\d{1,2}日$/.test(s);
+                if (!isDate) return "";
+                if (/^\d{1,2}[-\/]\d{1,2}$/.test(s)) {
+                    let parts = s.replace("-", "/").split("/");
+                    return (rowIdx >= 65 ? "2026" : "2025") + "/" + parts[0].padStart(2, '0') + "/" + parts[1].padStart(2, '0');
+                }
+                let p = s.replace(/-/g, "/").split("/");
+                if (p.length === 3) return `${p[0]}/${p[1].padStart(2, '0')}/${p[2].padStart(2, '0')}`;
+                return s.replace(/-/g, "/");
+            };
+
+            targetRows.forEach((row, idx) => {
+                let colC = String(row[1] || "").trim();  // C列（三麻日付 or 集計ラベル）
+                let colU = String(row[19] || "").trim(); // U列（四麻日付）
+
+                let sanmaDateLabel = formatSheetDate(colC, rowIndices[idx]);
+                let yonmaDateLabel = formatSheetDate(colU, rowIndices[idx]);
+
+                // ▼ 三麻データ行
+                if (sanmaDateLabel) {
+                    let sRowHtml = `<tr><td>${sanmaDateLabel}</td>`;
+                    let hasSanmaData = false;
+                    let sScores = [0, 0, 0, 0, 0, 0];
+                    for (let i = 0; i < 6; i++) {
+                        let sStr = String(row[i + 2] || "").trim();
+                        if (sStr !== "") hasSanmaData = true;
+                        let sVal = parseFloat(sStr.replace(/[,¥￥]/g, ''));
+                        sScores[i] = isNaN(sVal) ? 0 : sVal;
+                        let c1 = isNaN(sVal) ? '#333' : (sVal > 0 ? '#2980b9' : (sVal < 0 ? '#c0392b' : '#333'));
+                        sRowHtml += `<td style="color:${c1}; font-weight:bold;">${sStr}</td>`;
+                    }
+                    sRowHtml += '</tr>';
+
+                    if (hasSanmaData) {
+                        sanmaHtml += sRowHtml;
+                        if (!sanmaChartDateMap[sanmaDateLabel]) sanmaChartDateMap[sanmaDateLabel] = [0, 0, 0, 0, 0, 0];
+                        for (let i = 0; i < 6; i++) sanmaChartDateMap[sanmaDateLabel][i] += sScores[i];
+                    }
+                }
+
+                // ▼ 四麻データ行
+                if (yonmaDateLabel) {
+                    let yRowHtml = `<tr><td>${yonmaDateLabel}</td>`;
+                    let hasYonmaData = false;
+                    let yScores = [0, 0, 0, 0, 0, 0];
+                    for (let i = 0; i < 6; i++) {
+                        let yStr = String(row[i + 20] || "").trim();
+                        if (yStr !== "") hasYonmaData = true;
+                        let yVal = parseFloat(yStr.replace(/[,¥￥]/g, ''));
+                        yScores[i] = isNaN(yVal) ? 0 : yVal;
+                        let c2 = isNaN(yVal) ? '#333' : (yVal > 0 ? '#2980b9' : (yVal < 0 ? '#c0392b' : '#333'));
+                        yRowHtml += `<td style="color:${c2}; font-weight:bold;">${yStr}</td>`;
+                    }
+                    yRowHtml += '</tr>';
+
+                    if (hasYonmaData) {
+                        yonmaHtml += yRowHtml;
+                        hasAnyYonma = true;
+                        if (!yonmaChartDateMap[yonmaDateLabel]) yonmaChartDateMap[yonmaDateLabel] = [0, 0, 0, 0, 0, 0];
+                        for (let i = 0; i < 6; i++) yonmaChartDateMap[yonmaDateLabel][i] += yScores[i];
+                    }
+                }
+
+                // ▼ 集計行の処理
+                if (colC && !sanmaDateLabel) {
+                    let summaryKeywords = ["三麻得点計", "三麻ソシー計", "四麻得点計", "四麻ソシー計", "ソシー計"];
+                    let isUserSummary = summaryKeywords.some(kw => colC.includes(kw));
+
+                    if (season === 'ALL') {
+                        if (!isUserSummary) return;
+                    } else {
+                        if (isUserSummary) return;
+                    }
+
+                    let bgColor = "#fff3cd";
+                    if (colC.includes("ソシー")) bgColor = "#d4edda";
+                    if (colC.includes("総ソシー")) bgColor = "#f1c40f";
+
+                    let trStyle = `style="background-color: ${bgColor}; font-weight: bold; ${colC.includes('総ソシー') ? 'font-size:16px; box-shadow: 0 -2px 5px rgba(0,0,0,0.1);' : ''}"`;
+                    let rowHtml = `<tr ${trStyle}><td>${colC}</td>`;
+
+                    for (let i = 0; i < 6; i++) {
+                        let cell = String(row[i + 2] || "");
+                        let val = parseFloat(cell.replace(/[,¥￥]/g, ''));
+                        if (!isNaN(val) && cell !== "") rowHtml += `<td style="color:${val > 0 ? '#2980b9' : (val < 0 ? '#c0392b' : '#333')};">${cell}</td>`;
+                        else rowHtml += `<td>${cell || ""}</td>`;
+                    }
+                    rowHtml += '</tr>';
+
+                    if (colC.includes("四麻")) {
+                        yonmaHtml += rowHtml;
+                        hasAnyYonma = true;
+                    } else if (colC.includes("三麻")) {
+                        sanmaHtml += rowHtml;
+                    } else {
+                        sosieHtml += rowHtml;
+                        hasAnySosie = true;
+                    }
+                }
+            });
+
+            sanmaHtml += '</table></div>';
+            yonmaHtml += '</table></div>';
+            sosieHtml += '</table></div>';
+
+            let finalHtml = sanmaHtml;
+            if (hasAnyYonma) finalHtml += yonmaHtml;
+            if (hasAnySosie) finalHtml += sosieHtml;
+
+            document.getElementById('ruikei-area').innerHTML = finalHtml;
+
+            // ▼ 三麻・四麻それぞれの累積グラフを描画 ▼
+            const colors = ['#e74c3c', '#3498db', '#f1c40f', '#2ecc71', '#9b59b6', '#34495e'];
+
+            const buildCumulativeSeries = (dateMap) => {
+                let labels = [];
+                let series = [[], [], [], [], [], []];
+                let running = [0, 0, 0, 0, 0, 0];
+                Object.keys(dateMap).sort().forEach(dLabel => {
+                    labels.push(dLabel);
+                    for (let i = 0; i < 6; i++) {
+                        running[i] = Math.round((running[i] + dateMap[dLabel][i]) * 10) / 10;
+                        series[i].push(running[i]);
+                    }
+                });
+                return { labels, series };
+            };
+
+            // 三麻グラフ
+            const sanmaData = buildCumulativeSeries(sanmaChartDateMap);
+            const sanmaWrapper = document.getElementById('sanma-chart-wrapper');
+            if (ruikeiSanmaChart) { ruikeiSanmaChart.destroy(); ruikeiSanmaChart = null; }
+            if (sanmaData.labels.length > 0) {
+                sanmaWrapper.style.display = 'block';
+                ruikeiSanmaChart = new Chart(document.getElementById('ruikei-sanma-chart').getContext('2d'), {
+                    type: 'line',
+                    data: {
+                        labels: sanmaData.labels,
+                        datasets: players.map((p, i) => ({
+                            label: p.name,
+                            data: sanmaData.series[i],
+                            borderColor: colors[i],
+                            backgroundColor: colors[i],
+                            fill: false, tension: 0.1, borderWidth: 2, pointRadius: 2
+                        }))
+                    },
+                    options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'bottom' } } }
+                });
+            } else {
+                sanmaWrapper.style.display = 'none';
+            }
+
+            // 四麻グラフ
+            const yonmaData = buildCumulativeSeries(yonmaChartDateMap);
+            const yonmaWrapper = document.getElementById('yonma-chart-wrapper');
+            if (ruikeiYonmaChart) { ruikeiYonmaChart.destroy(); ruikeiYonmaChart = null; }
+            if (yonmaData.labels.length > 0) {
+                yonmaWrapper.style.display = 'block';
+                ruikeiYonmaChart = new Chart(document.getElementById('ruikei-yonma-chart').getContext('2d'), {
+                    type: 'line',
+                    data: {
+                        labels: yonmaData.labels,
+                        datasets: players.map((p, i) => ({
+                            label: p.name,
+                            data: yonmaData.series[i],
+                            borderColor: colors[i],
+                            backgroundColor: colors[i],
+                            fill: false, tension: 0.1, borderWidth: 2, pointRadius: 2
+                        }))
+                    },
+                    options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'bottom' } } }
+                });
+            } else {
+                yonmaWrapper.style.display = 'none';
+            }
+        }
 
             let sanmaHtml = '<h3 style="margin-top:10px; color:#27ae60;">🀄 三麻 成績表</h3><div class="table-responsive"><table class="ruikei-table"><tr><th>日付</th><th>高井</th><th>山口</th><th>山下</th><th>ダイナ</th><th>徳田</th><th>たすく</th></tr>';
             let yonmaHtml = '<h3 style="margin-top:40px; color:#8e44ad;">🀄 四麻 成績表</h3><div class="table-responsive"><table class="ruikei-table"><tr><th>日付</th><th>高井</th><th>山口</th><th>山下</th><th>ダイナ</th><th>徳田</th><th>たすく</th></tr>';
